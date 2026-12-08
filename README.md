@@ -1,108 +1,71 @@
-# Python Rss Reader
+# Python RSS Reader
 
-![image](https://img.shields.io/badge/RSS-FFA500?style=for-the-badge&logo=rss&logoColor=white)
-![image](https://img.shields.io/badge/CSS3-1572B6?style=for-the-badge&logo=css3&logoColor=white)
-![image](https://img.shields.io/badge/HTML5-E34F26?style=for-the-badge&logo=html5&logoColor=white)
-![image](https://img.shields.io/badge/JavaScript-323330?style=for-the-badge&logo=javascript&logoColor=F7DF1E)
-![image](https://img.shields.io/badge/Python-FFD43B?style=for-the-badge&logo=python&logoColor=blue)
+![RSS](https://img.shields.io/badge/RSS-FFA500?style=for-the-badge&logo=rss&logoColor=white)
+![Python](https://img.shields.io/badge/Python-FFD43B?style=for-the-badge&logo=python&logoColor=blue)
+![Flask](https://img.shields.io/badge/Flask-000000?style=for-the-badge&logo=flask&logoColor=white)
+![HTML5](https://img.shields.io/badge/HTML5-E34F26?style=for-the-badge&logo=html5&logoColor=white)
+![CSS3](https://img.shields.io/badge/CSS3-1572B6?style=for-the-badge&logo=css3&logoColor=white)
+![JavaScript](https://img.shields.io/badge/JavaScript-323330?style=for-the-badge&logo=javascript&logoColor=F7DF1E)
 
-## 🚀 About
+Leitor de feeds RSS local construído com **Flask** e **Flask-SQLAlchemy**, projetado para uso em rede local (sem sistema de autenticação) e com importação de feeds via arquivos **OPML**.
 
-This is a simple python rss feed reader built with the flask framework. This is a project for my personal use, and the original though is for this to be only used in local networks, not served externally (no login required or authentication system is used).
+---
 
-## 📝 How to Build
+## Arquitetura Atual
 
-### How to import the rss feed into your app:
+- **Ponto de entrada (`run.py`):** inicializa a aplicação via `create_app()` na porta `5000` (`0.0.0.0`, `debug=True`).
+- **Configuração (`config.py`, `app/__init__.py`):** registra o Blueprint principal e instancia o objeto `db` (`SQLAlchemy`).
+- **Modelos (`app/models.py`):** hierarquia relacional composta por `Category`, `Subcategory`, `Feed` e `Entry`.
+- **Ingestão e Parsing (`app/fetch_scripts.py`):**
+  - `parse_opml_to_df`: leitura de OPML em 3 níveis (`Categoria` → `Subcategoria` → `Feed`) usando `xml.etree.ElementTree` e `pandas`.
+  - `fetch_rss_feed`: coleta de entradas RSS usando `feedparser`.
+- **Rotas Web (`app/routes.py`):**
+  - `GET /` — página inicial.
+  - `GET, POST /import_opml` — upload e importação de OPML.
+  - `GET /category/<int:category_id>/entries` — listagem de entradas por categoria.
+  - `POST /update_feeds` — atualização dos feeds cadastrados.
 
-Using an OPML, the structure of the OPML must be the following:
+## Estrutura do Repositório
 
-<pre>
-    Outline 1 [Category]
-    .
-    ├── Outline 1 [Category]
-    │   ├── Outline 1.1 [Sub-Category]
-    │   │   ├── Outline 1.1.1 [Feed]
-    │   |   └── Outline 1.1.2 [Feed]
-    │   ├── Outline 1.2 [Sub-Category]
-    │   |   ├── Outline 1.2.1 [Feed]
-    │   |   └── Outline 1.2.2 [Feed]
-    |   |   └── Outline 1.2.3 [Feed]
-    │   └── Outline 1.1 [Sub-Category]
-    ├── Outline 2 [Category]
-    |   ├── Outline 2.1 [Sub-Category]
-    |   │   └── Outline 2.1.1 [Feed]
-    |   └── Outline 2.1 [Sub-Category]
-    |   ├── Outline 2.2 [Sub-Category]
-    |   └── Outline 2.3 [Sub-Category]
-</pre>
+```text
+Python_Rss_Reader/
+├── run.py                  # Inicializador Flask
+├── config.py               # Configurações da aplicação
+├── app/
+│   ├── __init__.py         # Application factory e SQLAlchemy
+│   ├── models.py           # Category, Subcategory, Feed, Entry
+│   ├── routes.py           # Blueprint e rotas web
+│   ├── fetch_scripts.py    # Parser OPML e coleta RSS
+│   ├── utils.py            # Utilitários auxiliares
+│   ├── opml_test.opml      # Arquivo OPML de exemplo/teste
+│   ├── static/             # CSS, JS, fontes e ícones
+│   └── templates/          # Templates Jinja2
+├── Old/                    # Versões/arquivos anteriores preservados
+└── tmp/                    # Diretório auxiliar local
+```
 
-The first outline is the main category, the second the sub-category and the last the feed. If the category or sub-category does not exist, it will be created, and the standart view will be used for it. You can change the standart view in the index page. 
+## Requisitos e Execução
 
-## 📚 Documentation 
+Dependências identificadas nos imports do código: `Flask`, `Flask-SQLAlchemy`, `SQLAlchemy`, `feedparser`, `pandas`, `tabulate`, `Werkzeug`.
 
-### Project Structure:
+```bash
+python3 run.py
+```
 
-<pre>
+Acesse `http://localhost:5000` no navegador.
 
-    .
-    ├── .env
-    ├── README.md
-    ├── requirements.txt
-    ├── database.sql
-    ├── config.py
-    ├── run.py
-    └── app
-        ├── tmp
-        │   └── [TEMPORARY FILES]
-        ├── __init__.py
-        ├── models.py
-        ├── routes.py 
-        ├── feeds_fetcher.py
-        ├── static
-        │   ├── css
-        │   │   ├───adminlte.min.css
-        │   │   ├───bootstrap.min.css
-        │   │   └───dataTables.dataTables.min.css
-        │   ├── js
-        │   |   ├───adminlte.min.js
-        │   |   ├───bootstrap.bundle.min.js
-        │   |   ├───dataTables.min.js
-        │   |   └───jquery-3.6.0.min.js
-        │   └── images
-        │       ├───[IMAGES]
-        |       ├── feed_icons
-        |       └── [FEED_ICONS]
-        └── templates
-            ├── index.html
-            ├── category_view.html
-            ├── subcategory_view.html
-            ├── single_feed_view.html
-            └── components
-                ├── header.html
-              ├── navbar.html
-                └── [MINOR COMPONENTS]
-</pre>
+## Formato OPML Suportado
 
-### Project Routes:
+```text
+Outline [Category]
+└── Outline [Category]
+    └── Outline [Sub-Category]
+        ├── Outline [Feed]
+        └── Outline [Feed]
+```
 
-**Served Pages:**
+## Estado Atual e Limitações Conhecidas
 
-- /index
-- /category_view?category=[id_category]
-- /subcategory_view?subcategory=[id_subcategory]
-- /feed_view?feed=[id_feed]
-  
-**Actions:**
-
-- /import_opml
-- /update_feeds
-- /add_feed
-- /remove_feed
-- 
-Todo list notes:
-[] Unify published and published_parsed
-[] Unify content and media_content
-[] Unify wfw_commentrss and slash_comments
-[] Unify image and media_thumbnail and googleplay_image
-[] Unify itunes_explicit and googleplay_explicit
-
+- **Base funcional pronta para expansão:** o projeto será expandido futuramente.
+- Ainda não possui `requirements.txt` nem suíte de testes automatizados.
+- `run.py` executa com `debug=True` e sem autenticação (uso restrito à rede local).
