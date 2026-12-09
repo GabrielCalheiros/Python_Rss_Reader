@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+
+{% block title %}Feed Errors — {{ site_title }}{% endblock %}
+{% block page_title %}
+  <i class="bi bi-exclamation-triangle-fill text-danger me-2"></i>Feed Errors
+{% endblock %}
+{% block page_subtitle %}{{ error_feeds | length }} feeds failed on last fetch{% endblock %}
+
+{% block content %}
+
+{% if not error_feeds %}
+<div class="alert alert-success">
+  <i class="bi bi-check-circle-fill me-2"></i>
+  No feed errors recorded! All fetched feeds succeeded (or haven't been fetched yet).
+</div>
+{% else %}
+
+<!-- Error Category Summary -->
+<div class="d-flex flex-wrap gap-2 mb-3">
+  <button type="button" class="btn btn-sm btn-outline-light err-quick-btn active" data-err-cat="all">
+    All Errors <span class="badge text-bg-secondary ms-1">{{ error_feeds | length }}</span>
+  </button>
+  {% for ecat, ecount in error_counts.items() %}
+  <button type="button" class="btn btn-sm btn-outline-light err-quick-btn" data-err-cat="{{ ecat }}">
+    {{ ecat }} <span class="badge text-bg-danger ms-1">{{ ecount }}</span>
+  </button>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div class="row g-2 align-items-end">
+      <div class="col-12 col-md-3">
+        <label for="err-type-filter" class="form-label small mb-1">Error Category</label>
+        <select id="err-type-filter" class="form-select form-select-sm">
+          <option value="all">All Error Types ({{ error_feeds | length }})</option>
+          {% for ecat, ecount in error_counts.items() %}
+          <option value="{{ ecat }}">{{ ecat }} ({{ ecount }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-12 col-md-3">
+        <label for="err-cat-filter" class="form-label small mb-1">Feed Category</label>
+        <select id="err-cat-filter" class="form-select form-select-sm">
+          <option value="all">All Categories</option>
+          {% for cat in categories %}
+          <option value="{{ cat.name }}">{{ cat.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-12 col-md-4">
+        <label for="err-search" class="form-label small mb-1">Search</label>
+        <input type="search" id="err-search" class="form-control form-control-sm" placeholder="Filter by feed name, URL, or error..." />
+      </div>
+      <div class="col-12 col-md-2 text-md-end small text-secondary" id="err-count-info">
+        Showing {{ error_feeds | length }} of {{ error_feeds | length }}
+      </div>
+    </div>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover table-sm align-middle mb-0" id="errors-table">
+      <thead>
+        <tr>
+          <th>Error Type</th>
+          <th>Feed Category</th>
+          <th>Subcategory</th>
+          <th>Feed</th>
+          <th>Details</th>
+          <th>Last Attempt</th>
+          <th class="text-end">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in error_feeds %}
+        {% set ecat = f.error_category or 'Other' %}
+        <tr
+          data-err-cat="{{ ecat }}"
+          data-cat="{{ f.category_name }}"
+          data-search="{{ (ecat ~ ' ' ~ f.name ~ ' ' ~ f.category_name ~ ' ' ~ f.subcategory_name ~ ' ' ~ f.xml_url ~ ' ' ~ f.last_error) | lower }}"
+        >
+          <td>
+            {% if ecat == 'No Thumb' %}
+            <span class="badge text-bg-warning">{{ ecat }}</span>
+            {% elif ecat == 'No Post' %}
+            <span class="badge text-bg-info">{{ ecat }}</span>
+            {% elif ecat == 'Timeout' %}
+            <span class="badge text-bg-secondary">{{ ecat }}</span>
+            {% else %}
+            <span class="badge text-bg-danger">{{ ecat }}</span>
+            {% endif %}
+          </td>
+          <td><span class="badge text-bg-primary">{{ f.category_name }}</span></td>
+          <td class="small">{{ f.subcategory_name }}</td>
+          <td>
+            <div class="fw-semibold">{{ f.name }}</div>
+            <a href="{{ f.xml_url }}" target="_blank" rel="noopener noreferrer" class="small text-secondary text-truncate d-inline-block" style="max-width: 260px;">
+              {{ f.xml_url }}
+            </a>
+          </td>
+          <td class="small text-danger" style="max-width: 320px; word-break: break-word;">
+            {{ f.last_error }}
+          </td>
+          <td class="small text-secondary text-nowrap">{{ f.last_fetched or '-' }}</td>
+          <td class="text-end text-nowrap">
+            <button
+              type="button"
+              class="btn btn-sm btn-outline-info btn-retry-feed"
+              data-feed-id="{{ f.id }}"
+              data-feed-name="{{ f.name }}"
+              title="Retry fetch"
+            >
+              <i class="bi bi-arrow-clockwise"></i>
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline-danger btn-remove-feed"
+              data-feed-id="{{ f.id }}"
+              data-feed-name="{{ f.name }}"
+              title="Remove feed"
+            >
+              <i class="bi bi-trash"></i>
+            </button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (() => {
+    const typeSel = document.getElementById('err-type-filter');
+    const catSel = document.getElementById('err-cat-filter');
+    const searchInput = document.getElementById('err-search');
+    const rows = document.querySelectorAll('#errors-table tbody tr');
+    const infoEl = document.getElementById('err-count-info');
+    const quickBtns = document.querySelectorAll('.err-quick-btn');
+
+    function syncQuickButtons(val) {
+      quickBtns.forEach((b) => {
+        b.classList.toggle('active', b.dataset.errCat === val);
+      });
+    }
+
+    function filterErrors() {
+      const ecat = typeSel?.value || 'all';
+      const cat = catSel?.value || 'all';
+      const q = (searchInput?.value || '').trim().toLowerCase();
+      let shown = 0;
+      rows.forEach((tr) => {
+        const matchErr = ecat === 'all' || tr.dataset.errCat === ecat;
+        const matchCat = cat === 'all' || tr.dataset.cat === cat;
+        const matchText = !q || (tr.dataset.search || '').includes(q);
+        const visible = matchErr && matchCat && matchText;
+        tr.style.display = visible ? '' : 'none';
+        if (visible) shown++;
+      });
+      if (infoEl) infoEl.textContent = `Showing ${shown} of ${rows.length}`;
+      syncQuickButtons(ecat);
+    }
+
+    quickBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (typeSel) typeSel.value = btn.dataset.errCat;
+        filterErrors();
+      });
+    });
+
+    typeSel?.addEventListener('change', filterErrors);
+    catSel?.addEventListener('change', filterErrors);
+    searchInput?.addEventListener('input', filterErrors);
+
+    document.querySelectorAll('.btn-retry-feed').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const name = btn.dataset.feedName || `#${btn.dataset.feedId}`;
+        showCliCommand(
+          'Retry Feed',
+          `Retry fetching "${name}" and rebuild the static site:`,
+          `python3 update.py --retry ${btn.dataset.feedId}`
+        );
+      });
+    });
+
+    document.querySelectorAll('.btn-remove-feed').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const name = btn.dataset.feedName || `#${btn.dataset.feedId}`;
+        showCliCommand(
+          'Remove Failing Feed',
+          `Remove "${name}" from the database and rebuild the static site:`,
+          `python3 update.py --remove ${btn.dataset.feedId}`
+        );
+      });
+    });
+  })();
+</script>
+{% endblock %}

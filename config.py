@@ -1,24 +1,39 @@
-"""
-Arquivo de configuração da aplicação
-"""
+"""Configuration for the local Python RSS Reader."""
 
-from dotenv import dotenv_values
+from pathlib import Path
 
-# Obtem o arquivo .env e armazena suas variáveis em um dicionário
-config = dotenv_values(".env")
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+MEDIA_DIR = DATA_DIR / "media"
+FEED_MEDIA_DIR = MEDIA_DIR / "feeds"
+POST_MEDIA_DIR = MEDIA_DIR / "posts"
+SITE_DIR = BASE_DIR / "site"
+DB_PATH = DATA_DIR / "rss_reader.db"
+TEMPLATES_DIR = BASE_DIR / "templates"
+STATIC_SRC_DIR = BASE_DIR / "static"
 
-# Classe usada para armazenar os parâmetros de configuração da aplicação.
-class Config: # pylint: disable=too-few-public-methods
-    """
-    Classe usada para armazenar os parâmetros de configuração da aplicação.
-    
-    - SECRET_KEY: Usada para proteger os dados da sessão e deve ser mantida em segredo.
-    - SQLALCHEMY_DATABASE_URI: Especifica a string de conexão do banco de dados. 
-    - SQLALCHEMY_TRACK_MODIFICATIONS: Usada para habilitar/desabilitar o rastreamento 
-      automático de alterações em objetos ORM do SQLAlchemy. Esta opção é definida 
-      como `False` por padrão para melhorar o desempenho.
-    """
+# Default mapping from category name (case-insensitive) to visualization type.
+# Supported views: "youtube", "news", "blog", "podcast", "social"
+DEFAULT_CATEGORY_VIEWS = {
+    "videos": "youtube",
+    "news": "news",
+    "blogs": "blog",
+    "podcasts": "podcast",
+    "social networks": "social",
+}
 
-    SECRET_KEY = config['SECRET_KEY']
-    SQLALCHEMY_DATABASE_URI = config['DATABASE_URL']
-    SQLALCHEMY_TRACK_MODIFICATIONS = False
+AVAILABLE_VIEWS = [
+    ("youtube", "YouTube Grid (Videos)"),
+    ("news", "News Feed (Articles)"),
+    ("blog", "Blog Reader (Cards)"),
+    ("podcast", "Podcast Player (Audio)"),
+    ("social", "Social Timeline (Posts)"),
+]
+
+FETCH_TIMEOUT_SECONDS = 15
+FETCH_MAX_WORKERS = 12
+MAX_ENTRIES_PER_FEED = 0  # 0 = unlimited
+SITE_TITLE = "Observatorium"
+
+# Weather location for wttr.in (e.g. "Maringa", "Curitiba", or "" for auto-detect)
+WEATHER_LOCATION = "Maringa"

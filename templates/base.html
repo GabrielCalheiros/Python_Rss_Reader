@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{% block title %}{{ site_title }}{% endblock %}</title>
+    <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg" />
+
+    <!-- Local Antiqua Font & Icons (No CDN) -->
+    <link rel="stylesheet" href="assets/vendor/fonts/eb-garamond.css" />
+    <link rel="stylesheet" href="assets/vendor/bootstrap-icons/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="assets/vendor/flatpickr/flatpickr.min.css" />
+    <link rel="stylesheet" href="assets/vendor/flatpickr/flatpickr-dark.css" />
+
+    <!-- AdminLTE 4 Theme Init (defaults to dark high-contrast) -->
+    <script>
+      (() => {
+        'use strict';
+        const root = document.documentElement;
+        const stored = localStorage.getItem('lte-theme');
+        const resolved = stored === 'light' || stored === 'dark' ? stored : 'dark';
+        root.setAttribute('data-bs-theme', resolved);
+        root.style.colorScheme = resolved;
+      })();
+    </script>
+
+    <link rel="stylesheet" href="assets/css/adminlte.min.css" />
+    <link rel="stylesheet" href="assets/css/reader.css" />
+  </head>
+  <body class="layout-fixed sidebar-expand-lg bg-body-tertiary">
+    <div class="app-wrapper">
+      <!-- Navbar -->
+      <nav class="app-header navbar navbar-expand bg-body">
+        <div class="container-fluid">
+          <ul class="navbar-nav">
+            <li class="nav-item">
+              <a class="nav-link" data-lte-toggle="sidebar" href="#" role="button" aria-label="Toggle sidebar">
+                <i class="bi bi-list"></i>
+              </a>
+            </li>
+            <li class="nav-item d-none d-sm-inline-block">
+              <a href="index.html" class="nav-link">Dashboard</a>
+            </li>
+            <li class="nav-item d-none d-sm-inline-block">
+              <a href="manage.html" class="nav-link">Manage Feeds</a>
+            </li>
+          </ul>
+
+          <ul class="navbar-nav ms-auto align-items-center gap-2">
+            <li class="nav-item">
+              <button type="button" class="btn btn-sm btn-primary" id="btn-global-update">
+                <i class="bi bi-terminal me-1"></i> Update Feeds
+              </button>
+            </li>
+            <li class="nav-item">
+              <button
+                type="button"
+                class="btn btn-link nav-link"
+                id="btn-theme-toggle"
+                title="Toggle light/dark mode"
+                aria-label="Toggle light/dark mode"
+              >
+                <i class="bi bi-circle-half"></i>
+              </button>
+            </li>
+          </ul>
+        </div>
+      </nav>
+
+      <!-- Sidebar -->
+      <aside class="app-sidebar bg-body-secondary shadow" data-bs-theme="dark">
+        <div class="sidebar-brand">
+          <a href="index.html" class="brand-link">
+            <img src="assets/img/logo.svg" alt="Observatorium" class="brand-logo-svg me-2" />
+            <span class="brand-text fs-4">Observatorium</span>
+          </a>
+        </div>
+
+        <div class="sidebar-search p-2" role="search">
+          <input
+            type="search"
+            class="form-control form-control-sm"
+            placeholder="Filter menu…"
+            autocomplete="off"
+            data-lte-toggle="sidebar-search"
+            data-lte-target="#navigation"
+          />
+        </div>
+
+        <div class="sidebar-wrapper">
+          <nav class="mt-1" aria-label="Main navigation">
+            <ul
+              class="nav sidebar-menu flex-column"
+              data-lte-toggle="treeview"
+              data-accordion="false"
+              id="navigation"
+            >
+              <li class="nav-item">
+                <a href="index.html" class="nav-link {% if active_page == 'index' %}active{% endif %}">
+                  <i class="nav-icon bi bi-speedometer2"></i>
+                  <p>Dashboard</p>
+                </a>
+              </li>
+
+              <li class="nav-header">CATEGORIES</li>
+              {% for cat in categories %}
+              <li class="nav-item {% if active_category_id == cat.id %}menu-open{% endif %}">
+                <a
+                  href="#"
+                  class="nav-link {% if active_category_id == cat.id %}active{% endif %}"
+                >
+                  <i class="nav-icon bi {{ cat.icon }}"></i>
+                  <p>
+                    {{ cat.name }}
+                    <span class="nav-badge badge text-bg-secondary me-3">{{ cat.entry_count }}</span>
+                    <i class="nav-arrow bi bi-chevron-right"></i>
+                  </p>
+                </a>
+                <ul class="nav nav-treeview">
+                  <li class="nav-item">
+                    <a href="{{ cat.filename }}" class="nav-link">
+                      <i class="nav-icon bi bi-grid-fill"></i>
+                      <p>All {{ cat.name }}</p>
+                    </a>
+                  </li>
+                  {% for sub in cat.subcategories %}
+                  <li class="nav-item">
+                    <a href="{{ cat.filename }}?sub={{ sub.name | urlencode }}" class="nav-link">
+                      <i class="nav-icon bi {{ sub.icon }}"></i>
+                      <p>{{ sub.name }}</p>
+                    </a>
+                  </li>
+                  {% endfor %}
+                </ul>
+              </li>
+              {% endfor %}
+
+              <li class="nav-header">SETTINGS</li>
+              <li class="nav-item">
+                <a href="manage.html" class="nav-link {% if active_page == 'manage' %}active{% endif %}">
+                  <i class="nav-icon bi bi-sliders"></i>
+                  <p>Manage Feeds</p>
+                </a>
+              </li>
+              <li class="nav-item">
+                <a href="errors.html" class="nav-link {% if active_page == 'errors' %}active{% endif %}">
+                  <i class="nav-icon bi bi-exclamation-triangle-fill text-danger"></i>
+                  <p>
+                    Feed Errors
+                    {% if stats.error_count %}
+                    <span class="nav-badge badge text-bg-danger">{{ stats.error_count }}</span>
+                    {% endif %}
+                  </p>
+                </a>
+              </li>
+            </ul>
+          </nav>
+        </div>
+      </aside>
+
+      <!-- Main Content -->
+      <main class="app-main">
+        <div class="app-content-header">
+          <div class="container-fluid">
+            <div class="row align-items-center">
+              <div class="col-sm-6">
+                <h1 class="mb-0 fs-3">{% block page_title %}Dashboard{% endblock %}</h1>
+              </div>
+              <div class="col-sm-6 text-sm-end text-secondary small">
+                {% block page_subtitle %}{% endblock %}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="app-content">
+          <div class="container-fluid">
+            {% block content %}{% endblock %}
+          </div>
+        </div>
+      </main>
+
+      <!-- Footer -->
+      <footer class="app-footer small">
+        <div class="float-end d-none d-sm-inline text-secondary">
+          Last update: {{ stats.last_updated or 'Never' }}
+        </div>
+        <strong>Observatorium</strong> &mdash; Static Offline RSS Reader
+      </footer>
+    </div>
+
+    <!-- Universal Entry Preview / Video Player Modal -->
+    <div class="modal fade" id="entryModal" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <div>
+              <h5 class="modal-title" id="entryModalTitle">Entry</h5>
+              <div class="small text-secondary" id="entryModalMeta"></div>
+            </div>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div id="entryModalVideoWrap" class="ratio ratio-16x9 mb-3 d-none">
+              <iframe id="entryModalIframe" src="" allowfullscreen allow="autoplay; encrypted-media"></iframe>
+            </div>
+            <div id="entryModalAudioWrap" class="mb-3 d-none">
+              <audio id="entryModalAudio" controls class="w-100"></audio>
+            </div>
+            <div id="entryModalContent" class="reader-content"></div>
+          </div>
+          <div class="modal-footer">
+            <a id="entryModalLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
+              <i class="bi bi-box-arrow-up-right me-1"></i> Open Original
+            </a>
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Full Image Lightbox Modal -->
+    <div class="modal fade" id="imageModal" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered modal-xl">
+        <div class="modal-content">
+          <div class="modal-header py-2">
+            <h6 class="modal-title" id="imageModalTitle">Cover</h6>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body text-center p-2">
+            <img id="imageModalImg" src="" alt="" class="img-fluid rounded" style="max-height: 85vh; object-fit: contain;" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- CLI Command Modal -->
+    <div class="modal fade" id="cliModal" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title"><i class="bi bi-terminal me-2 text-primary"></i><span id="cliModalTitle">Run Command</span></h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <p class="small text-secondary mb-2" id="cliModalDesc">Run this command in your terminal inside the project folder:</p>
+            <pre class="p-3 rounded border mb-0" style="user-select: all; white-space: pre-wrap; word-break: break-all;"><code id="cliModalCmd"></code></pre>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-copy-cli">
+              <i class="bi bi-clipboard me-1"></i> Copy Command
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- AdminLTE Toast Container -->
+    <div class="toast-container position-fixed bottom-0 end-0 p-3" id="toast-container"></div>
+
+    <script src="assets/vendor/js/popper.min.js"></script>
+    <script src="assets/vendor/js/bootstrap.min.js"></script>
+    <script src="assets/vendor/flatpickr/flatpickr.min.js"></script>
+    <script src="assets/js/adminlte.min.js"></script>
+    <script>
+      // AdminLTE Toast helper
+      window.showToast = function (title, message, variant = 'primary') {
+        const container = document.getElementById('toast-container');
+        if (!container) return;
+        const iconMap = {
+          success: 'bi-check-circle-fill',
+          danger: 'bi-exclamation-triangle-fill',
+          warning: 'bi-exclamation-circle-fill',
+          info: 'bi-info-circle-fill',
+          primary: 'bi-bell-fill',
+        };
+        const el = document.createElement('div');
+        el.className = `toast toast-${variant}`;
+        el.setAttribute('role', 'alert');
+        el.setAttribute('aria-live', 'assertive');
+        el.setAttribute('aria-atomic', 'true');
+        el.innerHTML = `
+          <div class="toast-header">
+            <i class="bi ${iconMap[variant] || 'bi-bell-fill'} me-2"></i>
+            <strong class="me-auto"></strong>
+            <small>Just now</small>
+            <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
+          </div>
+          <div class="toast-body"></div>
+        `;
+        el.querySelector('strong').textContent = title;
+        el.querySelector('.toast-body').textContent = message;
+        container.appendChild(el);
+        const toast = bootstrap.Toast.getOrCreateInstance(el, { delay: 4000 });
+        el.addEventListener('hidden.bs.toast', () => el.remove());
+        toast.show();
+      };
+
+      window.openImageModal = function (src, title) {
+        if (!src) return;
+        document.getElementById('imageModalTitle').textContent = title || 'Image';
+        document.getElementById('imageModalImg').src = src;
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('imageModal')).show();
+      };
+
+      window.showCliCommand = function (title, description, cmd) {
+        document.getElementById('cliModalTitle').textContent = title || 'Run Command';
+        document.getElementById('cliModalDesc').textContent =
+          description || 'Run this command in your terminal inside the project folder:';
+        document.getElementById('cliModalCmd').textContent = cmd;
+        const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('cliModal'));
+        modal.show();
+      };
+
+      document.getElementById('btn-copy-cli')?.addEventListener('click', async () => {
+        const cmd = document.getElementById('cliModalCmd')?.textContent || '';
+        try {
+          await navigator.clipboard.writeText(cmd);
+          showToast('Copied', 'Command copied to clipboard.', 'success');
+        } catch {
+          showToast('Select & Copy', 'Press Ctrl+C to copy the highlighted command.', 'info');
+        }
+      });
+
+      // Highlight active category / subcategory in sidebar
+      (() => {
+        const currentFile = window.location.pathname.split('/').pop() || 'index.html';
+        const urlSub = new URLSearchParams(window.location.search).get('sub');
+        document.querySelectorAll('.nav-treeview a.nav-link').forEach((link) => {
+          const href = link.getAttribute('href') || '';
+          const [hrefFile, hrefQuery] = href.split('?');
+          if (hrefFile !== currentFile) return;
+          const linkSub = hrefQuery ? new URLSearchParams(hrefQuery).get('sub') : null;
+          if ((urlSub && linkSub === urlSub) || (!urlSub && !linkSub)) {
+            link.classList.add('active');
+          }
+        });
+      })();
+
+      // Theme toggle
+      document.getElementById('btn-theme-toggle')?.addEventListener('click', () => {
+        const root = document.documentElement;
+        const next = root.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-bs-theme', next);
+        root.style.colorScheme = next;
+        localStorage.setItem('lte-theme', next);
+      });
+
+      document.getElementById('btn-global-update')?.addEventListener('click', () => {
+        showCliCommand(
+          'Update All Feeds',
+          'Run this in your terminal to fetch all RSS feeds, download thumbnails, and rebuild the static site:',
+          'python3 update.py'
+        );
+      });
+
+      // Entry modal helper
+      const entryModalEl = document.getElementById('entryModal');
+      if (entryModalEl) {
+        entryModalEl.addEventListener('hidden.bs.modal', () => {
+          document.getElementById('entryModalIframe').src = '';
+          const audio = document.getElementById('entryModalAudio');
+          audio.pause();
+          audio.src = '';
+        });
+      }
+
+      window.openEntryModal = function (el) {
+        const title = el.dataset.title || 'Entry';
+        const feed = el.dataset.feed || '';
+        const date = el.dataset.date || '';
+        const link = el.dataset.link || '#';
+        const media = el.dataset.media || '';
+        const view = el.dataset.view || 'news';
+        const contentId = el.dataset.contentId;
+        const contentHtml = contentId ? document.getElementById(contentId)?.innerHTML || '' : '';
+
+        document.getElementById('entryModalTitle').textContent = title;
+        document.getElementById('entryModalMeta').textContent = [feed, date].filter(Boolean).join(' • ');
+        document.getElementById('entryModalLink').href = link;
+
+        const videoWrap = document.getElementById('entryModalVideoWrap');
+        const iframe = document.getElementById('entryModalIframe');
+        const audioWrap = document.getElementById('entryModalAudioWrap');
+        const audio = document.getElementById('entryModalAudio');
+
+        videoWrap.classList.add('d-none');
+        audioWrap.classList.add('d-none');
+        iframe.src = '';
+        audio.src = '';
+
+        if (view === 'youtube' && media.includes('youtube.com/embed/')) {
+          iframe.src = media;
+          videoWrap.classList.remove('d-none');
+        } else if (media && (view === 'podcast' || /\.(mp3|m4a|ogg|opus|wav)(\?|$)/i.test(media))) {
+          audio.src = media;
+          audioWrap.classList.remove('d-none');
+        }
+
+        document.getElementById('entryModalContent').innerHTML =
+          contentHtml || '<p class="text-secondary">No additional content.</p>';
+
+        const modal = bootstrap.Modal.getOrCreateInstance(entryModalEl);
+        modal.show();
+      };
+    </script>
+    {% block scripts %}{% endblock %}
+  </body>
+</html>

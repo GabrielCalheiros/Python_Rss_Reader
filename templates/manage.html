@@ -1,0 +1,316 @@
+{% extends "base.html" %}
+
+{% block title %}Manage Feeds — {{ site_title }}{% endblock %}
+{% block page_title %}Manage Feeds{% endblock %}
+{% block page_subtitle %}Generate CLI commands to add, rename, remove, or configure feeds{% endblock %}
+
+{% block content %}
+
+<div class="row g-3 mb-4">
+  <!-- Add Feed Card -->
+  <div class="col-12 col-lg-6">
+    <div class="card h-100">
+      <div class="card-header">
+        <h3 class="card-title"><i class="bi bi-plus-circle me-1"></i> Add RSS Feed</h3>
+      </div>
+      <div class="card-body">
+        <form id="form-add-feed">
+          <div class="row g-2">
+            <div class="col-12">
+              <label class="form-label small">RSS / Atom XML URL or Local Path</label>
+              <input type="text" class="form-control form-control-sm" id="add-xml-url" placeholder="https://example.com/feed.xml or /path/to/feed.xml" required />
+              <div class="form-text small">Supports http(s)://, file://, or local file paths. Feed name, link, and thumbnail will be fetched automatically.</div>
+            </div>
+            <div class="col-12 col-sm-6">
+              <label class="form-label small">Category</label>
+              <input type="text" class="form-control form-control-sm" id="add-category" list="cat-datalist" value="News" />
+              <datalist id="cat-datalist">
+                {% for cat in categories %}
+                <option value="{{ cat.name }}">
+                {% endfor %}
+              </datalist>
+            </div>
+            <div class="col-12 col-sm-6">
+              <label class="form-label small">Subcategory</label>
+              <input type="text" class="form-control form-control-sm" id="add-subcategory" placeholder="e.g. Tech, Sports" value="General" />
+            </div>
+          </div>
+          <button type="submit" id="btn-add-feed" class="btn btn-primary btn-sm mt-3">
+            <i class="bi bi-terminal me-1"></i> Get Add Command
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Category Views & OPML -->
+  <div class="col-12 col-lg-6">
+    <div class="card h-100">
+      <div class="card-header">
+        <h3 class="card-title"><i class="bi bi-layout-wtf me-1"></i> Category Visualizations &amp; OPML</h3>
+      </div>
+      <div class="card-body">
+        <div class="table-responsive mb-3">
+          <table class="table table-sm align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Category</th>
+                <th>Feeds</th>
+                <th>View Template</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for cat in categories %}
+              <tr>
+                <td>{{ cat.name }}</td>
+                <td>{{ cat.feed_count }}</td>
+                <td>
+                  <select class="form-select form-select-sm view-select" data-cat-id="{{ cat.id }}" data-cat-name="{{ cat.name }}">
+                    {% for v_key, v_label in available_views %}
+                    <option value="{{ v_key }}" {% if cat.view_type == v_key %}selected{% endif %}>{{ v_label }}</option>
+                    {% endfor %}
+                  </select>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <hr />
+        <form id="form-import-opml" class="d-flex gap-2 align-items-center flex-wrap">
+          <input type="file" id="opml-file" accept=".opml,.xml" class="form-control form-control-sm w-auto" />
+          <button type="submit" class="btn btn-outline-primary btn-sm">
+            <i class="bi bi-terminal me-1"></i> Get Import Command
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Feeds Table -->
+<div class="card">
+  <div class="card-header">
+    <div class="row g-2 align-items-end">
+      <div class="col-12 col-md-3">
+        <h3 class="card-title mb-1">Subscribed Feeds ({{ feeds | length }})</h3>
+        <div class="small text-secondary" id="manage-count-info">Showing {{ feeds | length }} of {{ feeds | length }}</div>
+      </div>
+      <div class="col-12 col-md-3">
+        <label for="manage-cat-filter" class="form-label small mb-1">Category</label>
+        <select id="manage-cat-filter" class="form-select form-select-sm">
+          <option value="all">All Categories</option>
+          {% for cat in categories %}
+          <option value="{{ cat.name }}">{{ cat.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-12 col-md-2">
+        <label for="manage-status-filter" class="form-label small mb-1">Status</label>
+        <select id="manage-status-filter" class="form-select form-select-sm">
+          <option value="all">All Status</option>
+          <option value="ok">OK</option>
+          <option value="error">Error</option>
+          <option value="pending">Pending</option>
+        </select>
+      </div>
+      <div class="col-12 col-md-4">
+        <label for="feed-filter" class="form-label small mb-1">Search</label>
+        <input type="search" id="feed-filter" class="form-control form-control-sm" placeholder="Filter by name, subcategory, URL..." />
+      </div>
+    </div>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover table-sm align-middle mb-0" id="feeds-table">
+      <thead>
+        <tr>
+          <th>Category</th>
+          <th>Subcategory</th>
+          <th>Feed Name</th>
+          <th>Entries</th>
+          <th>Status</th>
+          <th class="text-end">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in feeds %}
+        <tr
+          data-cat="{{ f.category_name }}"
+          data-status="{% if f.last_error %}error{% elif f.last_fetched %}ok{% else %}pending{% endif %}"
+          data-search="{{ (f.name ~ ' ' ~ f.category_name ~ ' ' ~ f.subcategory_name ~ ' ' ~ f.xml_url) | lower }}"
+        >
+          <td><span class="badge text-bg-primary">{{ f.category_name }}</span></td>
+          <td class="small">{{ f.subcategory_name }}</td>
+          <td>
+            <a href="{{ f.html_url or f.xml_url }}" target="_blank" rel="noopener noreferrer" class="text-decoration-none fw-semibold">
+              {{ f.name }}
+            </a>
+            <div class="small text-secondary text-truncate" style="max-width: 320px;">{{ f.xml_url }}</div>
+          </td>
+          <td>{{ f.entry_count }}</td>
+          <td class="small">
+            {% if f.last_error %}
+            <span class="text-danger" title="{{ f.last_error }}"><i class="bi bi-exclamation-triangle"></i> Error</span>
+            {% elif f.last_fetched %}
+            <span class="text-success"><i class="bi bi-check-circle"></i> OK</span>
+            {% else %}
+            <span class="text-secondary">Pending</span>
+            {% endif %}
+          </td>
+          <td class="text-end text-nowrap">
+            <button
+              type="button"
+              class="btn btn-sm btn-outline-warning btn-move-feed"
+              data-feed-id="{{ f.id }}"
+              data-feed-name="{{ f.name }}"
+              data-cat-name="{{ f.category_name }}"
+              data-sub-name="{{ f.subcategory_name }}"
+              title="Move to category/subcategory"
+            >
+              <i class="bi bi-folder-symlink"></i>
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline-info btn-rename-feed"
+              data-feed-id="{{ f.id }}"
+              data-feed-name="{{ f.name }}"
+              title="Rename feed"
+            >
+              <i class="bi bi-pencil"></i>
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline-danger btn-remove-feed"
+              data-feed-id="{{ f.id }}"
+              data-feed-name="{{ f.name }}"
+              title="Remove feed"
+            >
+              <i class="bi bi-trash"></i>
+            </button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (() => {
+    function quote(s) {
+      return '"' + String(s || '').replace(/"/g, '\\"') + '"';
+    }
+
+    // Filter feeds table (DataTables-style)
+    const manageCat = document.getElementById('manage-cat-filter');
+    const manageStatus = document.getElementById('manage-status-filter');
+    const feedSearch = document.getElementById('feed-filter');
+    const manageCount = document.getElementById('manage-count-info');
+    const feedRows = document.querySelectorAll('#feeds-table tbody tr');
+
+    function filterManageTable() {
+      const cat = manageCat?.value || 'all';
+      const st = manageStatus?.value || 'all';
+      const q = (feedSearch?.value || '').trim().toLowerCase();
+      let shown = 0;
+      feedRows.forEach((tr) => {
+        const matchCat = cat === 'all' || tr.dataset.cat === cat;
+        const matchSt = st === 'all' || tr.dataset.status === st;
+        const matchText = !q || (tr.dataset.search || '').includes(q);
+        const visible = matchCat && matchSt && matchText;
+        tr.style.display = visible ? '' : 'none';
+        if (visible) shown++;
+      });
+      if (manageCount) manageCount.textContent = `Showing ${shown} of ${feedRows.length}`;
+    }
+
+    manageCat?.addEventListener('change', filterManageTable);
+    manageStatus?.addEventListener('change', filterManageTable);
+    feedSearch?.addEventListener('input', filterManageTable);
+
+    // Add feed -> CLI command
+    document.getElementById('form-add-feed')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      let url = document.getElementById('add-xml-url').value.trim();
+      if (url.startsWith('/')) {
+        url = encodeURI('file://' + url);
+      }
+      const cat = document.getElementById('add-category').value.trim() || 'News';
+      const sub = document.getElementById('add-subcategory').value.trim() || 'General';
+      showCliCommand(
+        'Add & Fetch Feed',
+        'Run this command to add the feed, auto-fetch its name and thumbnails, and rebuild the site:',
+        `python3 update.py --add-url ${quote(url)} --category ${quote(cat)} --subcategory ${quote(sub)}`
+      );
+    });
+
+    // Move feed -> CLI command
+    document.querySelectorAll('.btn-move-feed').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const name = btn.dataset.feedName || `#${btn.dataset.feedId}`;
+        const nextCat = prompt(`Category for "${name}":`, btn.dataset.catName || 'Podcasts');
+        if (!nextCat) return;
+        const nextSub = prompt(`Subcategory for "${name}":`, btn.dataset.subName || 'General');
+        if (!nextSub) return;
+        showCliCommand(
+          'Move Feed',
+          `Move "${name}" to "${nextCat.trim()} / ${nextSub.trim()}" and rebuild the site:`,
+          `python3 update.py --move ${btn.dataset.feedId} ${quote(nextCat.trim())} ${quote(nextSub.trim())}`
+        );
+      });
+    });
+
+    // Rename feed -> CLI command
+    document.querySelectorAll('.btn-rename-feed').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const current = btn.dataset.feedName || '';
+        const nextName = prompt('New feed name:', current);
+        if (!nextName || nextName.trim() === current) return;
+        showCliCommand(
+          'Rename Feed',
+          `Rename "${current}" to "${nextName.trim()}" and rebuild the site:`,
+          `python3 update.py --rename ${btn.dataset.feedId} ${quote(nextName.trim())}`
+        );
+      });
+    });
+
+    // Remove feed -> CLI command
+    document.querySelectorAll('.btn-remove-feed').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const name = btn.dataset.feedName || `#${btn.dataset.feedId}`;
+        showCliCommand(
+          'Remove Feed',
+          `Remove "${name}" and its entries from the database, then rebuild:`,
+          `python3 update.py --remove ${btn.dataset.feedId}`
+        );
+      });
+    });
+
+    // Change category view -> CLI command
+    document.querySelectorAll('.view-select').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        showCliCommand(
+          'Change Category View',
+          `Set "${sel.dataset.catName}" visualization to "${sel.value}" and rebuild:`,
+          `python3 update.py --set-view ${sel.dataset.catId} ${sel.value}`
+        );
+      });
+    });
+
+    // Import OPML -> CLI command
+    document.getElementById('form-import-opml')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const file = document.getElementById('opml-file').files[0];
+      const fname = file ? file.name : 'tmp/All_Feeds.opml';
+      showCliCommand(
+        'Import OPML',
+        'Run this command (adjust the path if your OPML file is in another folder):',
+        `python3 update.py --import-opml ${quote(fname)}`
+      );
+    });
+  })();
+</script>
+{% endblock %}

@@ -1,0 +1,424 @@
+{% extends "base.html" %}
+
+{% block title %}{{ category.name }} — {{ site_title }}{% endblock %}
+{% block page_title %}
+  <i class="bi {{ category.icon }} me-2 text-primary"></i>{{ category.name }}
+{% endblock %}
+{% block page_subtitle %}
+  View: <span class="badge text-bg-info text-capitalize">{{ category.view_type }}</span>
+  <span id="active-sub-badge" class="badge text-bg-primary ms-1 d-none"></span>
+  &bull; {{ total_entries }} entries
+{% endblock %}
+
+{% block content %}
+<!-- DataTables-style Filter Bar -->
+<div class="card mb-4">
+  <div class="card-body py-3">
+    <div class="row g-2 align-items-end">
+      <div class="col-12 col-md-4">
+        <label for="feed-filter-select" class="form-label small mb-1">Feed</label>
+        <select id="feed-filter-select" class="form-select form-select-sm">
+          <option value="all">All Feeds ({{ cat_feeds | length }})</option>
+          {% for f in cat_feeds %}
+          <option value="{{ f.id }}" data-sub="{{ f.subcategory_name }}">{{ f.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-12 col-md-2">
+        <label for="time-range-picker" class="form-label small mb-1">Time Range</label>
+        <input
+          type="text"
+          id="time-range-picker"
+          class="form-control form-control-sm"
+          placeholder="dd/mm/yyyy hh:mm..."
+          readonly
+        />
+      </div>
+      <div class="col-12 col-md-4">
+        <label for="entry-search" class="form-label small mb-1">Search</label>
+        <div class="input-group input-group-sm">
+          <span class="input-group-text"><i class="bi bi-search"></i></span>
+          <input
+            type="search"
+            id="entry-search"
+            class="form-control"
+            placeholder="Search title, feed, summary..."
+          />
+        </div>
+      </div>
+      <div class="col-6 col-md-1">
+        <label for="page-size-select" class="form-label small mb-1">Per page</label>
+        <select id="page-size-select" class="form-select form-select-sm">
+          <option value="24" selected>24</option>
+          <option value="48">48</option>
+          <option value="96">96</option>
+          <option value="200">200</option>
+        </select>
+      </div>
+      <div class="col-6 col-md-1 d-grid">
+        <button type="button" id="btn-reset-filters" class="btn btn-sm btn-outline-secondary">
+          Reset
+        </button>
+      </div>
+    </div>
+    <div class="small text-secondary mt-2" id="entries-count-info">
+      Loading {{ total_entries }} entries...
+    </div>
+  </div>
+</div>
+
+<!-- Dynamic Entries Container -->
+<div id="entries-container"></div>
+
+<!-- Numbered Pagination Bar -->
+<nav aria-label="Entries pagination" class="mt-4 d-flex justify-content-between align-items-center flex-wrap gap-2" id="pagination-wrap">
+  <div class="small text-secondary" id="page-indicator"></div>
+  <ul class="pagination pagination-sm mb-0" id="pagination-list"></ul>
+</nav>
+{% endblock %}
+
+{% block scripts %}
+<script src="assets/data/{{ data_filename }}"></script>
+<script>
+  (() => {
+    const VIEW_TYPE = {{ category.view_type | tojson }};
+    const ALL_ENTRIES = Array.isArray(window.CATEGORY_ENTRIES) ? window.CATEGORY_ENTRIES : [];
+
+    const feedSelect = document.getElementById('feed-filter-select');
+    const subBadge = document.getElementById('active-sub-badge');
+    const timeRangeInput = document.getElementById('time-range-picker');
+    const searchInput = document.getElementById('entry-search');
+    const pageSizeSelect = document.getElementById('page-size-select');
+    const resetBtn = document.getElementById('btn-reset-filters');
+    const countInfo = document.getElementById('entries-count-info');
+    const pageIndicator = document.getElementById('page-indicator');
+    const paginationList = document.getElementById('pagination-list');
+    const container = document.getElementById('entries-container');
+
+    let currentPage = 1;
+    let filteredEntries = ALL_ENTRIES;
+    let activeSub = new URLSearchParams(window.location.search).get('sub') || 'all';
+    let rangeStartTs = 0;
+    let rangeEndTs = 0;
+
+    const validTs = ALL_ENTRIES.map((e) => e.published_ts).filter((t) => t > 0);
+    const minDate = validTs.length ? new Date(Math.min(...validTs) * 1000) : undefined;
+    const maxDate = validTs.length ? new Date(Math.max(...validTs) * 1000) : undefined;
+
+    const fpInstance = timeRangeInput && window.flatpickr
+      ? flatpickr(timeRangeInput, {
+          mode: 'range',
+          enableTime: true,
+          time_24hr: true,
+          dateFormat: 'd/m/Y H:i',
+          minDate,
+          maxDate,
+          onChange: (selectedDates) => {
+            rangeStartTs = selectedDates[0] ? Math.floor(selectedDates[0].getTime() / 1000) : 0;
+            rangeEndTs = selectedDates[1] ? Math.floor(selectedDates[1].getTime() / 1000) : 0;
+            applyFilters();
+          },
+        })
+      : null;
+
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    window.openEntryByIdx = function (idx) {
+      const entry = filteredEntries[idx];
+      if (!entry) return;
+      document.getElementById('entryModalTitle').textContent = entry.title || 'Entry';
+      document.getElementById('entryModalMeta').textContent = [entry.feed_name, entry.published].filter(Boolean).join(' • ');
+      document.getElementById('entryModalLink').href = entry.link || '#';
+
+      const videoWrap = document.getElementById('entryModalVideoWrap');
+      const iframe = document.getElementById('entryModalIframe');
+      const audioWrap = document.getElementById('entryModalAudioWrap');
+      const audio = document.getElementById('entryModalAudio');
+
+      videoWrap.classList.add('d-none');
+      audioWrap.classList.add('d-none');
+      iframe.src = '';
+      audio.src = '';
+
+      const media = entry.media_url || '';
+      if (VIEW_TYPE === 'youtube' && media.includes('youtube.com/embed/')) {
+        iframe.src = media;
+        videoWrap.classList.remove('d-none');
+      } else if (media && (VIEW_TYPE === 'podcast' || /\.(mp3|m4a|ogg|opus|wav)(\?|$)/i.test(media))) {
+        audio.src = media;
+        audioWrap.classList.remove('d-none');
+      }
+
+      document.getElementById('entryModalContent').innerHTML =
+        entry.content || '<p class="text-secondary">No additional content.</p>';
+
+      const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('entryModal'));
+      modal.show();
+    };
+
+    function syncFeedOptions() {
+      if (subBadge) {
+        if (activeSub !== 'all') {
+          subBadge.textContent = activeSub;
+          subBadge.classList.remove('d-none');
+        } else {
+          subBadge.classList.add('d-none');
+        }
+      }
+      if (!feedSelect) return;
+      let currentValid = feedSelect.value === 'all';
+      Array.from(feedSelect.options).forEach((opt) => {
+        if (opt.value === 'all') return;
+        const show = activeSub === 'all' || opt.dataset.sub === activeSub;
+        opt.hidden = !show;
+        if (show && opt.value === feedSelect.value) currentValid = true;
+      });
+      if (!currentValid) feedSelect.value = 'all';
+    }
+
+    function renderEntry(e, idx) {
+      const displayImg = e.image_url || e.feed_icon_url || '';
+
+      if (VIEW_TYPE === 'youtube') {
+        const thumb = displayImg
+          ? `<img src="${esc(displayImg)}" alt="${esc(e.title)}" loading="lazy" />`
+          : `<div class="w-100 h-100 d-flex align-items-center justify-content-center text-secondary"><i class="bi bi-play-circle fs-1"></i></div>`;
+        const dur = e.duration ? `<span class="yt-duration-badge">${esc(e.duration)}</span>` : '';
+        const avatar = e.feed_icon_url
+          ? `<img src="${esc(e.feed_icon_url)}" alt="${esc(e.feed_name)}" loading="lazy" />`
+          : esc((e.feed_name || 'YT').slice(0, 2).toUpperCase());
+        const views = e.views_count ? `${esc(e.views_count)} views &bull; ` : '';
+        return `
+          <div class="yt-card" onclick="openEntryByIdx(${idx})">
+            <div class="yt-thumb-wrap shadow-sm">${thumb}${dur}</div>
+            <div class="yt-details">
+              <div class="yt-avatar">${avatar}</div>
+              <div>
+                <div class="yt-title">${esc(e.title)}</div>
+                <div class="yt-meta">${esc(e.feed_name)} <span class="badge text-bg-secondary ms-1">${esc(e.source_platform)}</span></div>
+                <div class="yt-meta">${views}${esc(e.published || 'Recent')}</div>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      if (VIEW_TYPE === 'blog') {
+        const img = displayImg ? `<img src="${esc(displayImg)}" class="card-img-top blog-card-img" alt="" loading="lazy" />` : '';
+        return `
+          <div class="col-12 col-md-6 col-xl-4">
+            <div class="card h-100 shadow-sm">
+              ${img}
+              <div class="card-body d-flex flex-column">
+                <div class="small text-secondary mb-1">
+                  <span class="badge text-bg-secondary">${esc(e.subcategory_name)}</span> ${esc(e.feed_name)}
+                </div>
+                <h5 class="card-title">${esc(e.title)}</h5>
+                <p class="card-text small text-secondary flex-grow-1">${esc(e.summary)}</p>
+                <div class="d-flex justify-content-between align-items-center mt-2">
+                  <span class="small text-secondary">${esc(e.published)}</span>
+                  <button type="button" class="btn btn-sm btn-outline-primary" onclick="openEntryByIdx(${idx})">Read</button>
+                </div>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      if (VIEW_TYPE === 'podcast') {
+        const cover = displayImg
+          ? `<img src="${esc(displayImg)}" alt="${esc(e.title)}" class="podcast-cover" style="cursor: zoom-in;" title="Click to view full image" onclick="openImageModal('${esc(displayImg)}', '${esc(e.title)}')" loading="lazy" />`
+          : `<div class="podcast-cover bg-body-secondary d-flex align-items-center justify-content-center"><i class="bi bi-mic fs-2 text-secondary"></i></div>`;
+        const dur = e.duration ? `<span class="badge text-bg-dark flex-shrink-0">${esc(e.duration)}</span>` : '';
+        const audio = e.media_url ? `<audio controls preload="none" class="w-100 mb-2" src="${esc(e.media_url)}"></audio>` : '';
+        const linkBtn = e.link ? `<a href="${esc(e.link)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary">Episode Link</a>` : '';
+        return `
+          <div class="card shadow-sm">
+            <div class="card-body d-flex flex-column flex-sm-row gap-3 align-items-stretch">
+              ${cover}
+              <div class="flex-grow-1 min-w-0 d-flex flex-column justify-content-between">
+                <div>
+                  <div class="d-flex justify-content-between align-items-start gap-2">
+                    <h5 class="mb-1">${esc(e.title)}</h5>${dur}
+                  </div>
+                  <div class="small text-secondary mb-2">${esc(e.feed_name)} &bull; ${esc(e.published)} <span class="badge text-bg-secondary ms-1">${esc(e.subcategory_name)}</span></div>
+                  <p class="small mb-2">${esc(e.summary)}</p>
+                </div>
+                <div>
+                  ${audio}
+                  <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="openEntryByIdx(${idx})">Show Notes</button>
+                    ${linkBtn}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      if (VIEW_TYPE === 'social') {
+        const img = displayImg ? `<img src="${esc(displayImg)}" alt="" class="img-fluid rounded mb-2" style="max-height: 320px;" loading="lazy" />` : '';
+        return `
+          <div class="card shadow-sm">
+            <div class="card-body">
+              <div class="d-flex gap-3">
+                <div class="social-avatar">${esc((e.feed_name || 'SN').slice(0, 2).toUpperCase())}</div>
+                <div class="flex-grow-1 min-w-0">
+                  <div class="d-flex justify-content-between align-items-center mb-1">
+                    <div><strong>${esc(e.feed_name)}</strong> <span class="badge text-bg-secondary ms-1">${esc(e.subcategory_name)}</span></div>
+                    <small class="text-secondary">${esc(e.published)}</small>
+                  </div>
+                  <div class="fw-semibold mb-1">${esc(e.title)}</div>
+                  <p class="mb-2 small">${esc(e.summary)}</p>
+                  ${img}
+                  <div><a href="${esc(e.link)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-link px-0">View Post <i class="bi bi-box-arrow-up-right"></i></a></div>
+                </div>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      // Default: news
+      const thumb = displayImg ? `<img src="${esc(displayImg)}" alt="" class="news-thumb d-none d-sm-block" loading="lazy" />` : '';
+      const sum = e.summary ? `<p class="small text-body-secondary mb-0">${esc(e.summary)}</p>` : '';
+      return `
+        <div class="list-group-item list-group-item-action">
+          <div class="d-flex gap-3 align-items-start">
+            ${thumb}
+            <div class="flex-grow-1 min-w-0">
+              <div class="d-flex justify-content-between align-items-start gap-2">
+                <a href="#" class="fw-semibold fs-6 text-decoration-none" onclick="event.preventDefault(); openEntryByIdx(${idx});">${esc(e.title)}</a>
+                <small class="text-secondary flex-shrink-0">${esc(e.published)}</small>
+              </div>
+              <div class="small text-secondary my-1"><span class="badge text-bg-secondary me-1">${esc(e.subcategory_name)}</span> ${esc(e.feed_name)}</div>
+              ${sum}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function renderPagination(totalPages) {
+      if (!paginationList) return;
+      if (totalPages <= 1) {
+        paginationList.innerHTML = '';
+        return;
+      }
+
+      const pages = new Set([1, totalPages]);
+      for (let p = Math.max(1, currentPage - 2); p <= Math.min(totalPages, currentPage + 2); p++) {
+        pages.add(p);
+      }
+      const sorted = Array.from(pages).sort((a, b) => a - b);
+
+      let html = `<li class="page-item ${currentPage <= 1 ? 'disabled' : ''}">
+        <a class="page-link" href="#" data-page="${currentPage - 1}">&laquo;</a></li>`;
+
+      let prev = 0;
+      for (const p of sorted) {
+        if (prev && p - prev > 1) {
+          html += `<li class="page-item disabled"><span class="page-link">…</span></li>`;
+        }
+        html += `<li class="page-item ${p === currentPage ? 'active' : ''}">
+          <a class="page-link" href="#" data-page="${p}">${p}</a></li>`;
+        prev = p;
+      }
+
+      html += `<li class="page-item ${currentPage >= totalPages ? 'disabled' : ''}">
+        <a class="page-link" href="#" data-page="${currentPage + 1}">&raquo;</a></li>`;
+
+      paginationList.innerHTML = html;
+      paginationList.querySelectorAll('a[data-page]').forEach((a) => {
+        a.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          const target = parseInt(a.dataset.page, 10);
+          if (target >= 1 && target <= totalPages && target !== currentPage) {
+            currentPage = target;
+            renderPage();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        });
+      });
+    }
+
+    function renderPage() {
+      const pageSize = parseInt(pageSizeSelect?.value || '24', 10);
+      const total = filteredEntries.length;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      if (currentPage > totalPages) currentPage = totalPages;
+
+      if (total === 0) {
+        container.className = '';
+        container.innerHTML = `<div class="alert alert-secondary">No entries match your current filters.</div>`;
+        if (countInfo) countInfo.textContent = `0 of ${ALL_ENTRIES.length} entries`;
+        if (pageIndicator) pageIndicator.textContent = '';
+        renderPagination(0);
+        return;
+      }
+
+      const start = (currentPage - 1) * pageSize;
+      const end = Math.min(start + pageSize, total);
+      const slice = filteredEntries.slice(start, end);
+
+      if (VIEW_TYPE === 'youtube') container.className = 'yt-grid';
+      else if (VIEW_TYPE === 'blog') container.className = 'row g-3';
+      else if (VIEW_TYPE === 'podcast') container.className = 'd-flex flex-column gap-3';
+      else if (VIEW_TYPE === 'social') container.className = 'social-feed d-flex flex-column gap-3';
+      else container.className = 'list-group shadow-sm';
+
+      container.innerHTML = slice.map((e, i) => renderEntry(e, start + i)).join('');
+
+      if (countInfo) {
+        countInfo.textContent = `Showing ${start + 1}–${end} of ${total} matching (${ALL_ENTRIES.length} total)`;
+      }
+      if (pageIndicator) {
+        pageIndicator.textContent = `Page ${currentPage} of ${totalPages}`;
+      }
+      renderPagination(totalPages);
+    }
+
+    function applyFilters() {
+      currentPage = 1;
+      const feedId = feedSelect?.value || 'all';
+      const q = (searchInput?.value || '').trim().toLowerCase();
+
+      filteredEntries = ALL_ENTRIES.filter((e) => {
+        if (activeSub !== 'all' && e.subcategory_name !== activeSub) return false;
+        if (feedId !== 'all' && String(e.feed_id) !== feedId) return false;
+        if (rangeStartTs > 0 && (!e.published_ts || e.published_ts < rangeStartTs)) return false;
+        if (rangeEndTs > 0 && (!e.published_ts || e.published_ts > rangeEndTs)) return false;
+        if (q) {
+          const hay = `${e.title} ${e.feed_name} ${e.subcategory_name} ${e.summary}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      renderPage();
+    }
+
+    feedSelect?.addEventListener('change', applyFilters);
+    searchInput?.addEventListener('input', applyFilters);
+    pageSizeSelect?.addEventListener('change', () => {
+      currentPage = 1;
+      renderPage();
+    });
+    resetBtn?.addEventListener('click', () => {
+      activeSub = 'all';
+      syncFeedOptions();
+      if (feedSelect) feedSelect.value = 'all';
+      rangeStartTs = 0;
+      rangeEndTs = 0;
+      if (fpInstance) fpInstance.clear();
+      if (searchInput) searchInput.value = '';
+      applyFilters();
+    });
+
+    syncFeedOptions();
+    applyFilters();
+  })();
+</script>
+{% endblock %}
