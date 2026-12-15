@@ -266,8 +266,8 @@ h2, h3, h4, h5,
 
 /* News View */
 .news-thumb {
-  width: 120px;
-  height: 84px;
+  width: 240px;
+  height: 135px;
   object-fit: cover;
   border-radius: 0.5rem;
   flex-shrink: 0;

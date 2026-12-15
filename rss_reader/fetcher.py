@@ -290,9 +290,15 @@ def _pad_vertical_to_16_9(raw_bytes: bytes) -> bytes | None:
         return None
 
 
-def _download_image(url: str, kind: str = "post") -> tuple[str, str]:
+def _feed_folder_name(feed: dict[str, Any]) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(feed.get("name") or "feed")).strip("_")[:50]
+    return f"{feed['id']}_{slug or 'feed'}"
+
+
+def _download_image(url: str, kind: str = "post", feed_folder: str = "") -> tuple[str, str]:
     """
-    Download an image URL into FEED_MEDIA_DIR (kind='feed') or POST_MEDIA_DIR (kind='post').
+    Download an image URL into FEED_MEDIA_DIR (kind='feed') or
+    POST_MEDIA_DIR / <feed_folder> (kind='post').
     Returns (relative_path, status) where status is 'cached', 'downloaded', 'empty', or 'failed'.
     """
     if not url:
@@ -306,8 +312,8 @@ def _download_image(url: str, kind: str = "post") -> tuple[str, str]:
         src_path = Path(unquote(urlparse(url).path))
         if not src_path.exists() or not src_path.is_file():
             return "", "failed"
-        sub_folder = "feeds" if kind == "feed" else "posts"
-        target_dir = config.FEED_MEDIA_DIR if kind == "feed" else config.POST_MEDIA_DIR
+        sub_folder = "feeds" if kind == "feed" else (f"posts/{feed_folder}" if feed_folder else "posts")
+        target_dir = config.FEED_MEDIA_DIR if kind == "feed" else (config.POST_MEDIA_DIR / feed_folder if feed_folder else config.POST_MEDIA_DIR)
         target_dir.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
         ext = src_path.suffix.lower() or ".jpg"
@@ -321,12 +327,12 @@ def _download_image(url: str, kind: str = "post") -> tuple[str, str]:
         (target_dir / filename).write_bytes(data_bytes)
         return f"assets/media/{sub_folder}/{filename}", "downloaded"
 
-    sub_folder = "feeds" if kind == "feed" else "posts"
-    target_dir = config.FEED_MEDIA_DIR if kind == "feed" else config.POST_MEDIA_DIR
+    sub_folder = "feeds" if kind == "feed" else (f"posts/{feed_folder}" if feed_folder else "posts")
+    target_dir = config.FEED_MEDIA_DIR if kind == "feed" else (config.POST_MEDIA_DIR / feed_folder if feed_folder else config.POST_MEDIA_DIR)
     rel_prefix = f"assets/media/{sub_folder}/"
 
-    if url.startswith(rel_prefix):
-        local_file = target_dir / url.removeprefix(rel_prefix)
+    if url.startswith("assets/media/"):
+        local_file = config.MEDIA_DIR / url.removeprefix("assets/media/")
         if local_file.exists() and local_file.stat().st_size > 0:
             return url, "cached"
         return "", "failed"
@@ -380,6 +386,171 @@ def _classify_exception(exc: Exception) -> str:
     return "Other"
 
 
+def resolve_feed_url(raw_url: str) -> tuple[str, str]:
+    """
+    Resolve a user-supplied URL (e.g. YouTube @handle, /channel/, or blog homepage)
+    into (xml_url, html_url).
+    """
+    url = raw_url.strip()
+    if not url.startswith(("http://", "https://")):
+        return url, ""
+
+    parsed_u = urlparse(url)
+    host = parsed_u.netloc.lower()
+
+    # 1. Direct YouTube channel_id URL -> RSS
+    if "youtube.com" in host and "feeds/videos.xml" not in parsed_u.path:
+        m_direct = re.search(r"/channel/(UC[a-zA-Z0-9_-]+)", parsed_u.path)
+        if m_direct:
+            cid = m_direct.group(1)
+            return f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}", f"https://www.youtube.com/channel/{cid}"
+        try:
+            r = _safe_get(url, timeout=10)
+            if r.ok:
+                m_cid = (
+                    re.search(r'"channelId":"(UC[a-zA-Z0-9_-]+)"', r.text)
+                    or re.search(r'channel_id=(UC[a-zA-Z0-9_-]+)', r.text)
+                )
+                if m_cid:
+                    cid = m_cid.group(1)
+                    return f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}", f"https://www.youtube.com/channel/{cid}"
+        except Exception:
+            pass
+
+    # 1b. BitChute channel URL -> canonical channel URL (handled via BitChute API)
+    if "bitchute.com" in host:
+        m_bc = re.search(r"/(?:channel|feeds/rss/channel)/([a-zA-Z0-9_-]+)", parsed_u.path)
+        if m_bc:
+            cid = m_bc.group(1)
+            canon = f"https://www.bitchute.com/channel/{cid}/"
+            return canon, canon
+
+    # 2. Generic HTML page -> check <link rel="alternate" type="application/rss+xml|atom+xml">
+    try:
+        r = _safe_get(url, timeout=10)
+        ctype = (r.headers.get("Content-Type") or "").lower()
+        if r.ok and "html" in ctype:
+            soup = BeautifulSoup(r.text, "html.parser")
+            for link in soup.find_all("link", rel=lambda v: v and "alternate" in str(v).lower()):
+                t = (link.get("type") or "").lower()
+                href = (link.get("href") or "").strip()
+                if href and ("rss" in t or "atom" in t):
+                    return urljoin(r.url, href), r.url
+    except Exception:
+        pass
+
+    return url, ""
+
+
+def _fetch_bitchute_api(
+    feed: dict[str, Any], channel_id: str, limit: int = 50, verbose: bool = False, prefix: str = ""
+) -> tuple[int, int, str | None]:
+    """Fetch BitChute channel metadata and videos via api.bitchute.com/api/beta."""
+    feed_id = feed["id"]
+    feed_folder = _feed_folder_name(feed)
+    try:
+        ch_r = requests.post(
+            "https://api.bitchute.com/api/beta/channel",
+            json={"channel_id": channel_id},
+            timeout=config.FETCH_TIMEOUT_SECONDS,
+            headers={"User-Agent": USER_AGENT},
+        )
+        ch_r.raise_for_status()
+        ch_data = ch_r.json()
+        ch_name = str(ch_data.get("channel_name") or "").strip()
+        if ch_name and feed.get("name") == feed.get("xml_url"):
+            db.update_feed_metadata(feed_id, name=ch_name, html_url=f"https://www.bitchute.com/channel/{channel_id}/")
+            feed["name"] = ch_name
+            feed_folder = _feed_folder_name(feed)
+
+        all_videos: list[dict[str, Any]] = []
+        offset = 0
+        batch_size = 50
+        while True:
+            to_fetch = batch_size if limit <= 0 else min(batch_size, limit - len(all_videos))
+            if to_fetch <= 0:
+                break
+            vr = requests.post(
+                "https://api.bitchute.com/api/beta/channel/videos",
+                json={"channel_id": channel_id, "limit": to_fetch, "offset": offset},
+                timeout=config.FETCH_TIMEOUT_SECONDS,
+                headers={"User-Agent": USER_AGENT},
+            )
+            vr.raise_for_status()
+            vids = vr.json().get("videos") or []
+            if not vids:
+                break
+            all_videos.extend(vids)
+            if len(vids) < to_fetch:
+                break
+            offset += len(vids)
+
+        if not all_videos:
+            err_msg = "Feed returned 0 entries"
+            db.update_feed_status(feed_id, error=err_msg, error_category="No Post")
+            return feed_id, 0, err_msg
+
+        normalized = []
+        total_vids = len(all_videos)
+        for idx, v in enumerate(all_videos, start=1):
+            vid = str(v.get("video_id") or "").strip()
+            if not vid:
+                continue
+            title = str(v.get("video_name") or "Untitled").strip()
+            raw_dt = str(v.get("date_published") or "").strip()
+            ts, pub_str = 0, ""
+            if raw_dt:
+                try:
+                    dt = datetime.fromisoformat(raw_dt.replace("Z", "+00:00"))
+                    ts = int(dt.timestamp())
+                    pub_str = dt.astimezone().strftime("%d/%m/%Y %H:%M:%S")
+                except Exception:
+                    pass
+            thumb_url = str(v.get("thumbnail_url") or "").strip()
+            local_img, img_status = _download_image(thumb_url, kind="post", feed_folder=feed_folder) if thumb_url else ("", "no image")
+            if verbose:
+                short_title = title[:60] + ("…" if len(title) > 60 else "")
+                print(f"    -> [{idx}/{total_vids}] BitChute: \"{short_title}\" (thumb: {img_status})", flush=True)
+            normalized.append(
+                {
+                    "guid": f"https://www.bitchute.com/video/{vid}/",
+                    "title": title,
+                    "link": f"https://www.bitchute.com/video/{vid}/",
+                    "author": feed["name"],
+                    "published": pub_str,
+                    "published_ts": ts,
+                    "summary": _strip_html(str(v.get("description") or ""), max_len=260),
+                    "content": str(v.get("description") or ""),
+                    "image_url": local_img,
+                    "media_url": f"https://www.bitchute.com/embed/{vid}/",
+                    "duration": str(v.get("duration") or ""),
+                    "views_count": str(v.get("view_count") or ""),
+                }
+            )
+
+        inserted = db.upsert_entries(feed_id, normalized)
+
+        # Download channel thumbnail
+        raw_icon = str(ch_data.get("thumbnail_url") or "").strip()
+        if not raw_icon and normalized:
+            raw_icon = normalized[0]["image_url"]
+        local_icon, _ = _download_image(raw_icon, kind="feed") if raw_icon else ("", "empty")
+        if local_icon and local_icon != feed.get("icon_url"):
+            db.update_feed_icon(feed_id, local_icon)
+
+        db.update_feed_status(feed_id, error=None, error_category=None)
+        if verbose:
+            print(f"{prefix}OK {feed['name']}: +{inserted} BitChute videos (scanned {total_vids})", flush=True)
+        return feed_id, inserted, None
+    except Exception as exc:
+        err_msg = str(exc)[:300]
+        err_cat = _classify_exception(exc)
+        db.update_feed_status(feed_id, error=err_msg, error_category=err_cat)
+        if verbose:
+            print(f"{prefix}ERROR [{err_cat}] {feed['name']}: {err_msg}", flush=True)
+        return feed_id, 0, err_msg
+
+
 def fetch_single_feed(
     feed: dict[str, Any], verbose: bool = False, prefix: str = ""
 ) -> tuple[int, int, str | None]:
@@ -388,6 +559,9 @@ def fetch_single_feed(
     xml_url = feed["xml_url"]
     if verbose:
         print(f"{prefix}Fetching {feed['name']} ({xml_url})...", flush=True)
+    m_bc = re.search(r"bitchute\.com/(?:channel|feeds/rss/channel)/([a-zA-Z0-9_-]+)", xml_url)
+    if m_bc:
+        return _fetch_bitchute_api(feed, m_bc.group(1), limit=50, verbose=verbose, prefix=prefix)
     try:
         if xml_url.startswith("file://"):
             local_xml = Path(unquote(urlparse(xml_url).path))
@@ -431,6 +605,7 @@ def fetch_single_feed(
         is_blog_feed = feed.get("view_type") == "blog" or cat_lower == "blogs"
         existing_imgs = db.get_existing_entry_images(feed_id)
 
+        feed_folder = _feed_folder_name(feed)
         missing_post_thumbs: list[str] = []
         normalized = []
         for idx, e in enumerate(raw_entries, start=1):
@@ -442,7 +617,7 @@ def fetch_single_feed(
                 item["image_url"] = _extract_post_image_from_page(item["link"])
 
             if item["image_url"]:
-                local_img, img_status = _download_image(item["image_url"], kind="post")
+                local_img, img_status = _download_image(item["image_url"], kind="post", feed_folder=feed_folder)
                 item["image_url"] = local_img
             else:
                 img_status = "no image"
@@ -558,6 +733,7 @@ def backfill_youtube_channel(
         "extract_flat": "in_playlist",
         "quiet": True,
         "no_warnings": True,
+        "extractor_args": {"youtubetab": {"approximate_date": ["1"]}},
     }
     if limit > 0:
         opts["playlistend"] = limit
@@ -567,6 +743,7 @@ def backfill_youtube_channel(
             info = ydl.extract_info(channel_url, download=False)
         raw_entries = info.get("entries") or []
         total_vids = len(raw_entries)
+        feed_folder = _feed_folder_name(feed)
         normalized = []
         for idx, e in enumerate(raw_entries, start=1):
             vid = e.get("id")
@@ -574,7 +751,7 @@ def backfill_youtube_channel(
                 continue
             title = str(e.get("title") or "Untitled").strip()
             thumb_url = f"https://img.youtube.com/vi/{vid}/hqdefault.jpg"
-            local_img, img_status = _download_image(thumb_url, kind="post")
+            local_img, img_status = _download_image(thumb_url, kind="post", feed_folder=feed_folder)
             if verbose:
                 short_title = title[:60] + ("…" if len(title) > 60 else "")
                 print(f"    -> [{idx}/{total_vids}] Video: \"{short_title}\" (thumb: {img_status})", flush=True)
@@ -615,6 +792,27 @@ def backfill_all_youtube(limit: int = 0, verbose: bool = True) -> dict[str, Any]
     errors = 0
     for idx, feed in enumerate(yt_feeds, start=1):
         _, inserted, err = backfill_youtube_channel(feed, limit=limit, verbose=verbose, prefix=f"[{idx}/{total}] ")
+        new_entries += inserted
+        if err:
+            errors += 1
+    return {"total_channels": total, "new_entries": new_entries, "errors": errors}
+
+
+def backfill_all_bitchute(limit: int = 0, verbose: bool = True) -> dict[str, Any]:
+    """Backfill full BitChute catalogs for all BitChute channel feeds in DB."""
+    bc_feeds = [
+        f for f in db.list_feeds()
+        if "bitchute.com/channel/" in f.get("xml_url", "")
+        or "api.bitchute.com/feeds/rss/channel/" in f.get("xml_url", "")
+    ]
+    total = len(bc_feeds)
+    new_entries = 0
+    errors = 0
+    for idx, feed in enumerate(bc_feeds, start=1):
+        m = re.search(r"/(?:channel|feeds/rss/channel)/([a-zA-Z0-9_-]+)", feed["xml_url"])
+        if not m:
+            continue
+        _, inserted, err = _fetch_bitchute_api(feed, m.group(1), limit=limit, verbose=verbose, prefix=f"[{idx}/{total}] ")
         new_entries += inserted
         if err:
             errors += 1

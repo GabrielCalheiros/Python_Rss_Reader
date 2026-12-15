@@ -35,6 +35,7 @@ def main() -> None:
     parser.add_argument("--retry", type=int, metavar="FEED_ID", help="Retry fetching a single feed by ID.")
     parser.add_argument("--set-view", nargs=2, metavar=("CATEGORY_ID", "VIEW_TYPE"), help="Set category visualization (youtube, news, blog, podcast, social).")
     parser.add_argument("--backfill-youtube", action="store_true", help="Use yt-dlp to fetch full YouTube channel catalogs.")
+    parser.add_argument("--backfill-bitchute", action="store_true", help="Fetch full BitChute channel catalogs via BitChute API.")
     parser.add_argument("--yt-limit", type=int, default=0, help="Max videos per channel for --backfill-youtube (0 = entire catalog).")
     parser.add_argument("--build-only", action="store_true", help="Rebuild static site without fetching.")
     parser.add_argument("--no-build", action="store_true", help="Run action without rebuilding site.")
@@ -62,12 +63,20 @@ def main() -> None:
         raw_url = args.add_url.strip()
         if raw_url.startswith("/"):
             raw_url = Path(raw_url).resolve().as_uri()
-        print(f"[2/3] Adding feed {raw_url} to {args.category} / {args.subcategory}...", flush=True)
+            resolved_xml, resolved_html = raw_url, ""
+        else:
+            print(f"[2/3] Resolving feed URL {raw_url}...", flush=True)
+            resolved_xml, resolved_html = fetcher.resolve_feed_url(raw_url)
+            if resolved_xml != raw_url:
+                print(f"  Resolved -> {resolved_xml}", flush=True)
+        is_new_feed = not any(f["xml_url"] == resolved_xml for f in db.list_feeds())
+        print(f"[2/3] Adding feed {resolved_xml} to {args.category} / {args.subcategory}...", flush=True)
         feed_id = db.add_feed(
             category_name=args.category,
             subcategory_name=args.subcategory,
-            name=raw_url,
-            xml_url=raw_url,
+            name=resolved_xml,
+            xml_url=resolved_xml,
+            html_url=resolved_html,
         )
         feed = db.get_feed(feed_id)
         if feed and not args.build_only:
@@ -78,6 +87,19 @@ def main() -> None:
                 f"status={'ERROR: ' + err if err else 'OK'}) ({time.perf_counter() - t0:.2f}s)",
                 flush=True,
             )
+            if is_new_feed and "youtube.com/feeds/videos.xml?channel_id=" in resolved_xml:
+                print(f"[2/3] First-time YouTube feed detected — backfilling full catalog...", flush=True)
+                _, yt_ins, yt_err = fetcher.backfill_youtube_channel(feed, limit=args.yt_limit, verbose=True)
+                if yt_err:
+                    print(f"  Backfill warning: {yt_err}", flush=True)
+                else:
+                    print(f"  Backfill added +{yt_ins} older videos.", flush=True)
+            elif is_new_feed and "bitchute.com/channel/" in resolved_xml:
+                print(f"[2/3] First-time BitChute feed detected — backfilling full catalog...", flush=True)
+                m_bc = __import__("re").search(r"/channel/([a-zA-Z0-9_-]+)", resolved_xml)
+                if m_bc:
+                    _, bc_ins, bc_err = fetcher._fetch_bitchute_api(feed, m_bc.group(1), limit=0, verbose=True)
+                    print(f"  Backfill {'warning: ' + bc_err if bc_err else f'added +{bc_ins} videos.'}", flush=True)
 
     if args.add:
         t0 = time.perf_counter()
@@ -148,6 +170,13 @@ def main() -> None:
         print(
             f"YouTube backfill complete: {yt_summary['total_channels']} channels, "
             f"+{yt_summary['new_entries']} videos, {yt_summary['errors']} errors.",
+            flush=True,
+        )
+    elif args.backfill_bitchute:
+        bc_summary = fetcher.backfill_all_bitchute(limit=0, verbose=True)
+        print(
+            f"BitChute backfill complete: {bc_summary['total_channels']} channels, "
+            f"+{bc_summary['new_entries']} videos, {bc_summary['errors']} errors.",
             flush=True,
         )
     elif not args.build_only and not is_single_action:

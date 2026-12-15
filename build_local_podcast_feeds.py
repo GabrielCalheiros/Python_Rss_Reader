@@ -363,6 +363,75 @@ def build_contra_versao(folder: Path) -> None:
     )
 
 
+def archive_from_rss(rss_url: str, folder: Path) -> None:
+    """Download all audio episodes and cover art from a live RSS feed into folder/ and build local feed.xml."""
+    folder.mkdir(parents=True, exist_ok=True)
+    print(f"Archiving {rss_url} -> {folder}...", flush=True)
+    r = requests.get(rss_url, headers=HEADERS, timeout=20)
+    r.raise_for_status()
+    parsed = feedparser.parse(r.content)
+
+    feed_title = str(parsed.feed.get("title") or folder.name)
+    feed_link = str(parsed.feed.get("link") or rss_url)
+    feed_desc = str(parsed.feed.get("subtitle") or parsed.feed.get("description") or feed_title)
+    feed_img_url = (parsed.feed.get("image") or {}).get("href", "")
+
+    local_feed_img = ""
+    if feed_img_url:
+        try:
+            ir = requests.get(feed_img_url, headers=HEADERS, timeout=15)
+            if ir.ok and ir.content:
+                ext = ".png" if "png" in ir.headers.get("Content-Type", "").lower() else ".jpg"
+                cov_path = folder / f"cover{ext}"
+                cov_path.write_bytes(ir.content)
+                local_feed_img = cov_path.as_uri()
+        except Exception:
+            pass
+
+    items = []
+    total = len(parsed.entries)
+    for idx, e in enumerate(parsed.entries, start=1):
+        title = str(e.get("title") or f"Episode {idx}").strip()
+        safe_name = re.sub(r'[\\/:*?"<>|]+', "_", title)[:90].strip()
+        enc = (e.get("enclosures") or [{}])[0]
+        audio_url = str(enc.get("href") or enc.get("url") or "")
+        mime = str(enc.get("type") or "audio/mpeg")
+        if not audio_url:
+            continue
+        ext = ".m4a" if ("mp4" in mime or ".m4a" in audio_url.lower()) else ".mp3"
+        local_audio = folder / f"{idx:03d} - {safe_name}{ext}"
+        if not local_audio.exists() or local_audio.stat().st_size == 0:
+            print(f"  [{idx}/{total}] Downloading {local_audio.name}...", flush=True)
+            ar = requests.get(audio_url, headers=HEADERS, timeout=120, stream=True)
+            ar.raise_for_status()
+            with local_audio.open("wb") as fh:
+                for chunk in ar.iter_content(chunk_size=65536):
+                    if chunk:
+                        fh.write(chunk)
+        else:
+            print(f"  [{idx}/{total}] Cached {local_audio.name}", flush=True)
+
+        ep_img = ""
+        if e.get("image") and isinstance(e["image"], dict):
+            ep_img = e["image"].get("href", "")
+        items.append(
+            {
+                "title": title,
+                "guid": str(e.get("id") or f"{folder.name}-{idx}"),
+                "link": str(e.get("link") or ""),
+                "pubDate": str(e.get("published") or ""),
+                "description": str(e.get("summary") or ""),
+                "duration": str(e.get("itunes_duration") or ""),
+                "image_url": ep_img or local_feed_img,
+                "enclosure_url": local_audio.as_uri(),
+                "length": local_audio.stat().st_size,
+                "mime": mime,
+            }
+        )
+
+    _write_rss(folder / "feed.xml", f"{feed_title} (Arquivo Local)", feed_link, feed_desc, local_feed_img, items)
+
+
 def main() -> None:
     if (ACTIVE_ROOT / "Nerdcast").exists():
         build_nerdcast(ACTIVE_ROOT / "Nerdcast")

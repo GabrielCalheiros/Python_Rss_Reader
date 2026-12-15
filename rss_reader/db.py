@@ -300,11 +300,17 @@ def upsert_entries(feed_id: int, entries: list[dict[str, Any]]) -> int:
                 ),
             )
             inserted += cur.rowcount
-            if cur.rowcount == 0 and item["image_url"]:
-                conn.execute(
-                    "UPDATE entries SET image_url = ? WHERE feed_id = ? AND guid = ? AND (image_url = '' OR image_url IS NULL)",
-                    (item["image_url"], feed_id, item["guid"]),
-                )
+            if cur.rowcount == 0:
+                if item["image_url"]:
+                    conn.execute(
+                        "UPDATE entries SET image_url = ? WHERE feed_id = ? AND guid = ? AND (image_url = '' OR image_url IS NULL)",
+                        (item["image_url"], feed_id, item["guid"]),
+                    )
+                if item["published"]:
+                    conn.execute(
+                        "UPDATE entries SET published = ?, published_ts = ? WHERE feed_id = ? AND guid = ? AND (published = '' OR published IS NULL)",
+                        (item["published"], item["published_ts"], feed_id, item["guid"]),
+                    )
     return inserted
 
 

@@ -23,16 +23,18 @@
             </div>
             <div class="col-12 col-sm-6">
               <label class="form-label small">Category</label>
-              <input type="text" class="form-control form-control-sm" id="add-category" list="cat-datalist" value="News" />
-              <datalist id="cat-datalist">
+              <select class="form-select form-select-sm" id="add-category-select">
                 {% for cat in categories %}
-                <option value="{{ cat.name }}">
+                <option value="{{ cat.name }}">{{ cat.name }}</option>
                 {% endfor %}
-              </datalist>
+                <option value="__new__">+ New category...</option>
+              </select>
+              <input type="text" class="form-control form-control-sm mt-1 d-none" id="add-category-new" placeholder="New category name" />
             </div>
             <div class="col-12 col-sm-6">
               <label class="form-label small">Subcategory</label>
-              <input type="text" class="form-control form-control-sm" id="add-subcategory" placeholder="e.g. Tech, Sports" value="General" />
+              <select class="form-select form-select-sm" id="add-subcategory-select"></select>
+              <input type="text" class="form-control form-control-sm mt-1 d-none" id="add-subcategory-new" placeholder="New subcategory name" />
             </div>
           </div>
           <button type="submit" id="btn-add-feed" class="btn btn-primary btn-sm mt-3">
@@ -231,6 +233,54 @@
     manageStatus?.addEventListener('change', filterManageTable);
     feedSearch?.addEventListener('input', filterManageTable);
 
+    // Cascading Category / Subcategory selectors with "+ New..." option
+    const CAT_SUBS = {
+      {% for cat in categories %}
+      {{ cat.name | tojson }}: {{ cat.subcategories | map(attribute='name') | list | tojson }},
+      {% endfor %}
+    };
+    const catSel = document.getElementById('add-category-select');
+    const catNew = document.getElementById('add-category-new');
+    const subSel = document.getElementById('add-subcategory-select');
+    const subNew = document.getElementById('add-subcategory-new');
+
+    function populateSubcategories() {
+      if (!catSel || !subSel) return;
+      const isNewCat = catSel.value === '__new__';
+      catNew?.classList.toggle('d-none', !isNewCat);
+      if (catNew) catNew.required = isNewCat;
+
+      const subs = isNewCat ? [] : (CAT_SUBS[catSel.value] || []);
+      subSel.innerHTML = '';
+      subs.forEach((s) => {
+        const opt = document.createElement('option');
+        opt.value = s;
+        opt.textContent = s;
+        subSel.appendChild(opt);
+      });
+      if (!subs.includes('General')) {
+        const genOpt = document.createElement('option');
+        genOpt.value = 'General';
+        genOpt.textContent = 'General';
+        subSel.appendChild(genOpt);
+      }
+      const newOpt = document.createElement('option');
+      newOpt.value = '__new__';
+      newOpt.textContent = '+ New subcategory...';
+      subSel.appendChild(newOpt);
+      syncNewSubInput();
+    }
+
+    function syncNewSubInput() {
+      const isNewSub = subSel?.value === '__new__';
+      subNew?.classList.toggle('d-none', !isNewSub);
+      if (subNew) subNew.required = isNewSub;
+    }
+
+    catSel?.addEventListener('change', populateSubcategories);
+    subSel?.addEventListener('change', syncNewSubInput);
+    populateSubcategories();
+
     // Add feed -> CLI command
     document.getElementById('form-add-feed')?.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -238,8 +288,8 @@
       if (url.startsWith('/')) {
         url = encodeURI('file://' + url);
       }
-      const cat = document.getElementById('add-category').value.trim() || 'News';
-      const sub = document.getElementById('add-subcategory').value.trim() || 'General';
+      const cat = (catSel?.value === '__new__' ? catNew?.value : catSel?.value || '').trim() || 'News';
+      const sub = (subSel?.value === '__new__' ? subNew?.value : subSel?.value || '').trim() || 'General';
       showCliCommand(
         'Add & Fetch Feed',
         'Run this command to add the feed, auto-fetch its name and thumbnails, and rebuild the site:',
